@@ -1,0 +1,58 @@
+﻿name: Build Rex Sign iOS
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (iOS Simulator)
+        run: |
+          xcodebuild \
+            -project RexSign.xcodeproj \
+            -scheme RexSign \
+            -sdk iphonesimulator \
+            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Archive unsigned IPA
+        run: |
+          xcodebuild \
+            -project RexSign.xcodeproj \
+            -scheme RexSign \
+            -sdk iphoneos \
+            -configuration Release \
+            -archivePath build/RexSign.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            archive || true
+          mkdir -p Payload
+          if [ -d build/RexSign.xcarchive/Products/Applications/RexSign.app ]; then
+            cp -R build/RexSign.xcarchive/Products/Applications/RexSign.app Payload/
+            zip -r RexSign-unsigned.ipa Payload
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RexSign-ios
+          path: |
+            RexSign-unsigned.ipa
+            build/RexSign.xcarchive
+          if-no-files-found: warn
