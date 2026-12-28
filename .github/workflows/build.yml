@@ -5,9 +5,14 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+concurrency:
+  group: rex-sign-ios-build
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-15-large
+    timeout-minutes: 30
 
     steps:
       - name: Checkout
@@ -23,15 +28,19 @@ jobs:
           xcodebuild -version
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
 
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Archive unsigned iOS app
+      - name: Archive unsigned IPA
         run: |
           set -e
           rm -rf build Payload RexSign-unsigned.ipa
+
           xcodebuild \
             -project RexSign.xcodeproj \
             -scheme RexSign \
@@ -42,18 +51,20 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             archive
+
           test -d build/RexSign.xcarchive/Products/Applications/RexSign.app
+
           mkdir -p Payload
           cp -R build/RexSign.xcarchive/Products/Applications/RexSign.app Payload/RexSign.app
+
           /usr/bin/ditto -c -k --sequesterRsrc --keepParent Payload RexSign-unsigned.ipa
+
           test -f RexSign-unsigned.ipa
           ls -lh RexSign-unsigned.ipa
 
-      - name: Upload unsigned IPA
+      - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
           name: RexSign-ios
-          path: |
-            RexSign-unsigned.ipa
-            build/RexSign.xcarchive
+          path: RexSign-unsigned.ipa
           if-no-files-found: error
