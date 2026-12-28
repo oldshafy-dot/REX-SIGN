@@ -42,6 +42,13 @@ struct SigningJob: Identifiable, Codable, Hashable {
     let installURL: String?
 }
 
+enum SignState {
+    case idle
+    case signing
+    case success(SigningJob)
+    case failed(String)
+}
+
 struct AppListResponse: Codable { let apps: [RexApp] }
 struct AccountResponse: Codable {
     let user: RexUser?

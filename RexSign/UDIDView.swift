@@ -1,4 +1,5 @@
 ﻿import SwiftUI
+import UIKit
 
 struct UDIDView: View {
     @State private var token: String? = nil
@@ -104,7 +105,7 @@ struct UDIDView: View {
         loading = true
         message = nil
         do {
-            let res = try await API.createUDIDSession()
+            let res = try await APIClient.shared.createUDIDSession()
             token = res.token
             status = res.status
             device = res.device
@@ -120,7 +121,7 @@ struct UDIDView: View {
         guard let token else { return }
         for _ in 0..<60 {
             do {
-                let res = try await API.getUDIDSession(token: token)
+                let res = try await APIClient.shared.udidSession(token: token)
                 status = res.status
                 device = res.device
                 if res.status == "received" { return }
