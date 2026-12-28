@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct AccountView: View {
     @EnvironmentObject var session: SessionStore
@@ -7,8 +6,9 @@ struct AccountView: View {
     @State private var certificates: [Certificate] = []
     @State private var loading = true
     @State private var error: String?
-    @State private var showImporter = false
+    @State private var showP12Importer = false
     @State private var showProvisionImporter = false
+    @State private var showPasswordSheet = false
     @State private var p12Data: Data?
     @State private var p12Name = "certificate.p12"
     @State private var provisionData: Data?
@@ -34,11 +34,11 @@ struct AccountView: View {
                     .glassCard()
                 }
 
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Text("Certificates").font(.headline)
                         Spacer()
-                        Button { showImporter = true } label: { Image(systemName: "plus") }
+                        Button { showP12Importer = true } label: { Image(systemName: "plus.circle.fill") }
                     }
 
                     if loading {
@@ -47,19 +47,19 @@ struct AccountView: View {
                         Text("No certificates found.").foregroundStyle(.secondary)
                     } else {
                         ForEach(certificates) { cert in
-                            HStack {
-                                Image(systemName: "checkmark.seal").foregroundStyle(.green)
-                                VStack(alignment: .leading) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
+                                VStack(alignment: .leading, spacing: 3) {
                                     Text(cert.name ?? cert.teamName ?? cert.id).font(.subheadline.weight(.semibold))
                                     Text(cert.status ?? "Unknown status").font(.caption).foregroundStyle(.secondary)
                                     if let expiry = cert.expiresAt { Text("Expires \(expiry)").font(.caption2).foregroundStyle(.secondary) }
                                 }
                                 Spacer()
-                                Button(role: .destructive) {
-                                    Task { await delete(cert) }
-                                } label: { Image(systemName: "trash") }
+                                Button(role: .destructive) { Task { await delete(cert) } } label: {
+                                    Image(systemName: "trash")
+                                }
                             }
-                            .padding(.vertical, 4)
+                            .padding(.vertical, 5)
                         }
                     }
                 }
@@ -70,11 +70,12 @@ struct AccountView: View {
                     ProgressView("Uploading certificate…").frame(maxWidth: .infinity).glassCard()
                 }
 
-                Button(role: .destructive) {
-                    session.signOut()
-                } label: {
-                    Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
-                        .frame(maxWidth: .infinity)
+                if let error {
+                    Text(error).font(.footnote).foregroundStyle(.red).glassCard()
+                }
+
+                Button(role: .destructive) { session.signOut() } label: {
+                    Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
             }
@@ -84,49 +85,71 @@ struct AccountView: View {
         .task { await load() }
         .refreshable { await load() }
         .rexBackground()
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                Task { await loadP12(url) }
-            }
+        .fileImporter(isPresented: $showP12Importer, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
+            guard case .success(let urls) = result, let url = urls.first else { return }
+            Task { await selectP12(url) }
         }
         .fileImporter(isPresented: $showProvisionImporter, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
-            if case .success(let urls) = result {
-                Task { await loadProvision(urls.first) }
-            }
+            guard case .success(let urls) = result, let url = urls.first else { return }
+            Task { await selectProvision(url) }
         }
-        .alert("Certificate Password", isPresented: Binding(get: { p12Data != nil && provisionData == nil && !password.isEmpty == false }, set: { _ in })) {
-            SecureField("Password", text: $password)
-            Button("Continue") { showProvisionImporter = true }
-            Button("Cancel", role: .cancel) { p12Data = nil }
+        .sheet(isPresented: $showPasswordSheet) {
+            NavigationStack {
+                Form {
+                    Section("Certificate password") {
+                        SecureField("Password", text: $password)
+                    }
+                    Section {
+                        Button("Choose Mobile Provision") {
+                            showPasswordSheet = false
+                            showProvisionImporter = true
+                        }
+                        .disabled(p12Data == nil)
+                    }
+                }
+                .navigationTitle("Import Certificate")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { showPasswordSheet = false; p12Data = nil }
+                    }
+                }
+            }
+            .presentationDetents([.medium])
         }
     }
 
-    private func loadP12(_ url: URL) async {
+    private func selectP12(_ url: URL) async {
         guard url.startAccessingSecurityScopedResource() else { return }
         defer { url.stopAccessingSecurityScopedResource() }
-        p12Data = try? Data(contentsOf: url)
-        p12Name = url.lastPathComponent
-        password = ""
-        showProvisionImporter = true
+        do {
+            p12Data = try Data(contentsOf: url)
+            p12Name = url.lastPathComponent
+            password = ""
+            showPasswordSheet = true
+        } catch { error = error.localizedDescription }
     }
 
-    private func loadProvision(_ url: URL?) async {
-        guard let url, url.startAccessingSecurityScopedResource() else { return }
+    private func selectProvision(_ url: URL) async {
+        guard url.startAccessingSecurityScopedResource() else { return }
         defer { url.stopAccessingSecurityScopedResource() }
-        provisionData = try? Data(contentsOf: url)
-        provisionName = url.lastPathComponent
-        guard let p12Data, let provisionData else { return }
-        importing = true
-        defer { importing = false }
         do {
-            let _ = try await APIClient.shared.uploadCertificate(p12: p12Data, mobileProvision: provisionData, password: password, p12Name: p12Name, provisionName: provisionName)
+            provisionData = try Data(contentsOf: url)
+            provisionName = url.lastPathComponent
+            guard let p12Data, let provisionData else { return }
+            importing = true
+            defer { importing = false }
+            _ = try await APIClient.shared.uploadCertificate(
+                p12: p12Data,
+                mobileProvision: provisionData,
+                password: password,
+                p12Name: p12Name,
+                provisionName: provisionName
+            )
             self.p12Data = nil
             self.provisionData = nil
             self.password = ""
             await load()
-        } catch {
-            error = error.localizedDescription
-        }
+        } catch { error = error.localizedDescription }
     }
 
     private func load() async {
@@ -135,9 +158,7 @@ struct AccountView: View {
             account = try await APIClient.shared.account()
             certificates = try await APIClient.shared.certificates()
             error = nil
-        } catch {
-            error = error.localizedDescription
-        }
+        } catch { error = error.localizedDescription }
         loading = false
     }
 
