@@ -8,7 +8,6 @@ final class AuthService: NSObject, ObservableObject {
     @Published var isBusy = false
     @Published var errorMessage: String?
 
-    // The website uses Supabase Auth. Supply the project's public URL/key in the build configuration.
     static let supabaseURL = URL(string: "https://YOUR_SUPABASE_PROJECT.supabase.co")!
     static let supabasePublishableKey = "YOUR_SUPABASE_PUBLISHABLE_KEY"
     private let callbackScheme = "rexsign"
@@ -17,23 +16,19 @@ final class AuthService: NSObject, ObservableObject {
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
-
         do {
             let redirect = "\(callbackScheme)://auth/callback"
             var components = URLComponents(url: Self.supabaseURL.appendingPathComponent("auth/v1/authorize"), resolvingAgainstBaseURL: false)!
             components.queryItems = [
                 URLQueryItem(name: "provider", value: "google"),
-                URLQueryItem(name: "redirect_to", value: redirect)
+                URLQueryItem(name: "redirect_to", value: redirect),
+                URLQueryItem(name: "apikey", value: Self.supabasePublishableKey)
             ]
             guard let url = components.url else { throw APIClientError.invalidURL }
             let callback = try await OAuthSession(url: url, callbackScheme: callbackScheme).start()
-            let fragment = callback.fragment ?? ""
-            let fragmentItems = URLComponents(string: "https://callback.invalid/?\(fragment)")?.queryItems ?? []
-            guard let access = fragmentItems.first(where: { $0.name == "access_token" })?.value else {
-                throw APIClientError.unauthorized
-            }
-            let refresh = fragmentItems.first(where: { $0.name == "refresh_token" })?.value
-            KeychainStore.save(accessToken: access, refreshToken: refresh)
+            let items = URLComponents(string: "https://callback.invalid/?\(callback.fragment ?? "")")?.queryItems ?? []
+            guard let access = items.first(where: { $0.name == "access_token" })?.value else { throw APIClientError.unauthorized }
+            KeychainStore.save(accessToken: access, refreshToken: items.first(where: { $0.name == "refresh_token" })?.value)
             let account = try await APIClient.shared.account()
             guard let user = account.user else { throw APIClientError.unauthorized }
             return user
@@ -50,28 +45,19 @@ private final class OAuthSession: NSObject, ASWebAuthenticationPresentationConte
     private let callbackScheme: String
     private var session: ASWebAuthenticationSession?
 
-    init(url: URL, callbackScheme: String) {
-        self.url = url
-        self.callbackScheme = callbackScheme
-    }
+    init(url: URL, callbackScheme: String) { self.url = url; self.callbackScheme = callbackScheme }
 
     func start() async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
             let auth = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { url, error in
                 if let error { continuation.resume(throwing: error); return }
-                guard let url else {
-                    continuation.resume(throwing: APIClientError.unauthorized)
-                    return
-                }
+                guard let url else { continuation.resume(throwing: APIClientError.unauthorized); return }
                 continuation.resume(returning: url)
             }
             auth.presentationContextProvider = self
             auth.prefersEphemeralWebBrowserSession = false
             self.session = auth
-            guard auth.start() else {
-                continuation.resume(throwing: APIClientError.unauthorized)
-                return
-            }
+            guard auth.start() else { continuation.resume(throwing: APIClientError.unauthorized); return }
         }
     }
 
