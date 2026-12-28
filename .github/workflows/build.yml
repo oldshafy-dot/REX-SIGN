@@ -8,13 +8,9 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: rex-sign-ios-build
-  cancel-in-progress: true
-
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-13
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -29,6 +25,7 @@ jobs:
 
       - name: Install XcodeGen
         run: |
+          set -euxo pipefail
           if ! command -v xcodegen >/dev/null 2>&1; then
             brew install xcodegen
           fi
@@ -44,6 +41,7 @@ jobs:
         run: |
           set -euxo pipefail
           rm -rf build Payload RexSign-unsigned.ipa
+
           xcodebuild             -project RexSign.xcodeproj             -scheme RexSign             -configuration Release             -destination 'generic/platform=iOS'             -archivePath "$PWD/build/RexSign.xcarchive"             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CODE_SIGN_IDENTITY=""             archive
 
           APP="$PWD/build/RexSign.xcarchive/Products/Applications/RexSign.app"
