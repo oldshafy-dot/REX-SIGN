@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 struct RexApp: Identifiable, Codable, Hashable {
     let id: String
@@ -9,7 +10,6 @@ struct RexApp: Identifiable, Codable, Hashable {
     let signingMode: String?
     let iconUrl: String?
     let updatedAt: String?
-
     var displayVersion: String { version ?? "—" }
     var displayOwner: String { ownerName ?? "Rex Sign" }
     var displayDescription: String { (description ?? "").isEmpty ? "No description provided." : description! }
@@ -43,7 +43,6 @@ struct SigningJob: Identifiable, Codable, Hashable {
 }
 
 struct AppListResponse: Codable { let apps: [RexApp] }
-struct MeResponse: Codable { let user: RexUser? }
 struct AccountResponse: Codable {
     let user: RexUser?
     let certificates: [Certificate]?
@@ -65,17 +64,9 @@ struct UDIDDevice: Codable {
     let serial: String?
     let deviceName: String?
 }
-
 struct APIErrorResponse: Codable {
     let error: String?
     let message: String?
-}
-
-enum SignState: Equatable {
-    case idle
-    case signing
-    case success(SigningJob)
-    case failed(String)
 }
 
 final class SessionStore: ObservableObject {
@@ -84,31 +75,33 @@ final class SessionStore: ObservableObject {
     @Published var isRestoring = true
 
     func restore() async {
-        defer { Task { @MainActor in self.isRestoring = false } }
-        guard KeychainStore.accessToken != nil else { return }
+        guard KeychainStore.accessToken != nil else {
+            await MainActor.run { self.isRestoring = false }
+            return
+        }
         do {
             let account = try await APIClient.shared.account()
             await MainActor.run {
                 self.user = account.user
                 self.isSignedIn = account.user != nil
+                self.isRestoring = false
             }
         } catch {
             KeychainStore.clear()
             await MainActor.run {
                 self.user = nil
                 self.isSignedIn = false
+                self.isRestoring = false
             }
         }
     }
 
-    @MainActor
-    func setSignedIn(_ user: RexUser) {
+    @MainActor func setSignedIn(_ user: RexUser) {
         self.user = user
         self.isSignedIn = true
     }
 
-    @MainActor
-    func signOut() async {
+    @MainActor func signOut() {
         KeychainStore.clear()
         user = nil
         isSignedIn = false
@@ -116,16 +109,12 @@ final class SessionStore: ObservableObject {
 }
 
 enum InstalledAppsStore {
-    static let key = "rex_installed_app_versions"
-
+    private static let key = "rex_installed_app_versions"
     static func markInstalled(appId: String, version: String) {
         var map = load()
         map[appId] = version
-        if let data = try? JSONEncoder().encode(map) {
-            UserDefaults.standard.set(data, forKey: key)
-        }
+        if let data = try? JSONEncoder().encode(map) { UserDefaults.standard.set(data, forKey: key) }
     }
-
     static func load() -> [String: String] {
         guard let data = UserDefaults.standard.data(forKey: key),
               let map = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
@@ -135,10 +124,9 @@ enum InstalledAppsStore {
 
 enum API {
     static let base = URL(string: "https://sign.shafay.site")!
-
     static func udidProfileURL(token: String) -> URL {
-        var comps = URLComponents(url: base.appendingPathComponent("api/udid/profile"), resolvingAgainstBaseURL: false)!
-        comps.queryItems = [URLQueryItem(name: "t", value: token)]
-        return comps.url!
+        var components = URLComponents(url: base.appendingPathComponent("api/udid/profile"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "t", value: token)]
+        return components.url!
     }
 }
