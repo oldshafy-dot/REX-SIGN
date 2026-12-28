@@ -2,60 +2,57 @@ name: Build Rex Sign iOS
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 30
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Verify macOS runner
+      - name: Show toolchain
         run: |
-          set -e
+          set -euxo pipefail
           sw_vers
           xcodebuild -version
-          echo "Runner is available."
+          swift --version
 
       - name: Install XcodeGen
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
             brew install xcodegen
           fi
+          xcodegen --version
 
       - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Archive unsigned IPA
         run: |
-          set -e
+          set -euxo pipefail
+          xcodegen generate
+          test -f RexSign.xcodeproj/project.pbxproj
+
+      - name: Build unsigned archive
+        run: |
+          set -euxo pipefail
           rm -rf build Payload RexSign-unsigned.ipa
+          xcodebuild             -project RexSign.xcodeproj             -scheme RexSign             -configuration Release             -destination 'generic/platform=iOS'             -archivePath "$PWD/build/RexSign.xcarchive"             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CODE_SIGN_IDENTITY=""             archive
 
-          xcodebuild \
-            -project RexSign.xcodeproj \
-            -scheme RexSign \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath "$PWD/build/RexSign.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            archive
-
-          test -d build/RexSign.xcarchive/Products/Applications/RexSign.app
+          APP="$PWD/build/RexSign.xcarchive/Products/Applications/RexSign.app"
+          test -d "$APP"
           mkdir -p Payload
-          cp -R build/RexSign.xcarchive/Products/Applications/RexSign.app Payload/RexSign.app
+          cp -R "$APP" Payload/RexSign.app
           /usr/bin/ditto -c -k --sequesterRsrc --keepParent Payload RexSign-unsigned.ipa
-          test -f RexSign-unsigned.ipa
-          ls -lh RexSign-unsigned.ipa
+          test -s RexSign-unsigned.ipa
+          unzip -t RexSign-unsigned.ipa
 
-      - name: Upload IPA
+      - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: RexSign-ios
+          name: RexSign-ios-unsigned
           path: RexSign-unsigned.ipa
           if-no-files-found: error
