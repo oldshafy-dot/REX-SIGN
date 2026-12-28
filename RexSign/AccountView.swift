@@ -1,82 +1,150 @@
-﻿import SwiftUI
+import SwiftUI
+import UniformTypeIdentifiers
 
 struct AccountView: View {
     @EnvironmentObject var session: SessionStore
-    @State private var showLogin = false
-    @Environment(\.openURL) private var openURL
+    @State private var account: AccountResponse?
+    @State private var certificates: [Certificate] = []
+    @State private var loading = true
+    @State private var error: String?
+    @State private var showImporter = false
+    @State private var showProvisionImporter = false
+    @State private var p12Data: Data?
+    @State private var p12Name = "certificate.p12"
+    @State private var provisionData: Data?
+    @State private var provisionName = "profile.mobileprovision"
+    @State private var password = ""
+    @State private var importing = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Account")
-                    .font(.system(size: 30, weight: .bold))
-
-                if session.isSignedIn, let user = session.user {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 12) {
-                            Circle()
-                                .fill(LinearGradient(colors: [.purple, .blue], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                .frame(width: 52, height: 52)
-                                .overlay(Text(String((user.displayName ?? user.email ?? "R").prefix(1)).uppercased()).font(.headline))
-                            VStack(alignment: .leading) {
-                                Text(user.displayName ?? "Rex User").font(.headline)
-                                Text(user.email ?? "").font(.subheadline).foregroundStyle(.secondary)
-                            }
+                if let user = account?.user ?? session.user {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(user.displayName ?? "Rex User").font(.title2.bold())
+                        Text(user.email ?? "").foregroundStyle(.secondary)
+                        Label(user.emailVerified == true ? "Email verified" : "Email not verified",
+                              systemImage: user.emailVerified == true ? "checkmark.seal.fill" : "exclamationmark.triangle")
+                            .foregroundStyle(user.emailVerified == true ? .green : .orange)
+                        if let canSign = user.canSign {
+                            Label(canSign ? "Signing enabled" : "Signing unavailable", systemImage: "signature")
                         }
-                        if user.emailVerified == true {
-                            Label("Verified", systemImage: "checkmark.seal.fill")
-                                .foregroundStyle(.green)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .glassCard()
-
-                    Button {
-                        if let url = URL(string: "https://sign.shafay.site/account") { openURL(url) }
-                    } label: {
-                        Label("Manage Certificates on Website", systemImage: "person.badge.key")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    Button("Sign Out", role: .destructive) {
-                        session.signOut()
-                    }
-                    .buttonStyle(.bordered)
-                } else {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Sign in to use Rex Sign")
-                            .font(.headline)
-                        Text("Manage your account and certificates. Admin and Owner portal stay on the website.")
-                            .foregroundStyle(.secondary)
-                        Button {
-                            showLogin = true
-                        } label: {
-                            Label("Sign In", systemImage: "person.crop.circle")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-
-                        Button {
-                            if let url = URL(string: "https://sign.shafay.site/login") { openURL(url) }
-                        } label: {
-                            Label("Open Website Login", systemImage: "safari")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .glassCard()
                 }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Certificates").font(.headline)
+                        Spacer()
+                        Button { showImporter = true } label: { Image(systemName: "plus") }
+                    }
+
+                    if loading {
+                        ProgressView()
+                    } else if certificates.isEmpty {
+                        Text("No certificates found.").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(certificates) { cert in
+                            HStack {
+                                Image(systemName: "checkmark.seal").foregroundStyle(.green)
+                                VStack(alignment: .leading) {
+                                    Text(cert.name ?? cert.teamName ?? cert.id).font(.subheadline.weight(.semibold))
+                                    Text(cert.status ?? "Unknown status").font(.caption).foregroundStyle(.secondary)
+                                    if let expiry = cert.expiresAt { Text("Expires \(expiry)").font(.caption2).foregroundStyle(.secondary) }
+                                }
+                                Spacer()
+                                Button(role: .destructive) {
+                                    Task { await delete(cert) }
+                                } label: { Image(systemName: "trash") }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassCard()
+
+                if importing {
+                    ProgressView("Uploading certificate…").frame(maxWidth: .infinity).glassCard()
+                }
+
+                Button(role: .destructive) {
+                    session.signOut()
+                } label: {
+                    Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
             }
             .padding(20)
         }
         .navigationTitle("Account")
+        .task { await load() }
+        .refreshable { await load() }
         .rexBackground()
-        .sheet(isPresented: $showLogin) {
-            LoginView()
-                .environmentObject(session)
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                Task { await loadP12(url) }
+            }
         }
+        .fileImporter(isPresented: $showProvisionImporter, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
+            if case .success(let urls) = result {
+                Task { await loadProvision(urls.first) }
+            }
+        }
+        .alert("Certificate Password", isPresented: Binding(get: { p12Data != nil && provisionData == nil && !password.isEmpty == false }, set: { _ in })) {
+            SecureField("Password", text: $password)
+            Button("Continue") { showProvisionImporter = true }
+            Button("Cancel", role: .cancel) { p12Data = nil }
+        }
+    }
+
+    private func loadP12(_ url: URL) async {
+        guard url.startAccessingSecurityScopedResource() else { return }
+        defer { url.stopAccessingSecurityScopedResource() }
+        p12Data = try? Data(contentsOf: url)
+        p12Name = url.lastPathComponent
+        password = ""
+        showProvisionImporter = true
+    }
+
+    private func loadProvision(_ url: URL?) async {
+        guard let url, url.startAccessingSecurityScopedResource() else { return }
+        defer { url.stopAccessingSecurityScopedResource() }
+        provisionData = try? Data(contentsOf: url)
+        provisionName = url.lastPathComponent
+        guard let p12Data, let provisionData else { return }
+        importing = true
+        defer { importing = false }
+        do {
+            let _ = try await APIClient.shared.uploadCertificate(p12: p12Data, mobileProvision: provisionData, password: password, p12Name: p12Name, provisionName: provisionName)
+            self.p12Data = nil
+            self.provisionData = nil
+            self.password = ""
+            await load()
+        } catch {
+            error = error.localizedDescription
+        }
+    }
+
+    private func load() async {
+        loading = true
+        do {
+            account = try await APIClient.shared.account()
+            certificates = try await APIClient.shared.certificates()
+            error = nil
+        } catch {
+            error = error.localizedDescription
+        }
+        loading = false
+    }
+
+    private func delete(_ certificate: Certificate) async {
+        do {
+            try await APIClient.shared.deleteCertificate(id: certificate.id)
+            certificates.removeAll { $0.id == certificate.id }
+        } catch { error = error.localizedDescription }
     }
 }
