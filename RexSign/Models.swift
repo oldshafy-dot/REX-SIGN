@@ -1,5 +1,4 @@
-﻿import Foundation
-import SwiftUI
+import Foundation
 
 struct RexApp: Identifiable, Codable, Hashable {
     let id: String
@@ -11,9 +10,9 @@ struct RexApp: Identifiable, Codable, Hashable {
     let iconUrl: String?
     let updatedAt: String?
 
-    var displayVersion: String { version ?? "1.0" }
+    var displayVersion: String { version ?? "—" }
     var displayOwner: String { ownerName ?? "Rex Sign" }
-    var displayDescription: String { (description ?? "").isEmpty ? "No description provided." : (description ?? "") }
+    var displayDescription: String { (description ?? "").isEmpty ? "No description provided." : description! }
 }
 
 struct RexUser: Codable {
@@ -25,8 +24,33 @@ struct RexUser: Codable {
     let canSign: Bool?
 }
 
+struct Certificate: Identifiable, Codable, Hashable {
+    let id: String
+    let name: String?
+    let status: String?
+    let teamName: String?
+    let teamId: String?
+    let expiresAt: String?
+    let certificateType: String?
+}
+
+struct SigningJob: Identifiable, Codable, Hashable {
+    let id: String
+    let status: String
+    let progress: Int?
+    let message: String?
+    let installURL: String?
+}
+
 struct AppListResponse: Codable { let apps: [RexApp] }
 struct MeResponse: Codable { let user: RexUser? }
+struct AccountResponse: Codable {
+    let user: RexUser?
+    let certificates: [Certificate]?
+    let recentJobs: [SigningJob]?
+}
+struct CertificatesResponse: Codable { let certificates: [Certificate] }
+struct SigningJobResponse: Codable { let job: SigningJob }
 struct PublicSettingsResponse: Codable { let updateNoticeHours: Int? }
 
 struct UDIDSessionResponse: Codable {
@@ -34,7 +58,6 @@ struct UDIDSessionResponse: Codable {
     let status: String
     let device: UDIDDevice?
 }
-
 struct UDIDDevice: Codable {
     let udid: String?
     let product: String?
@@ -43,27 +66,57 @@ struct UDIDDevice: Codable {
     let deviceName: String?
 }
 
-final class SessionStore: ObservableObject {
-    @AppStorage("rex_email") var savedEmail: String = ""
-    @Published var user: RexUser? = nil
-    @Published var isSignedIn: Bool = false
+struct APIErrorResponse: Codable {
+    let error: String?
+    let message: String?
+}
 
-    func signInDemo(email: String) {
-        savedEmail = email
-        user = RexUser(id: "local", email: email, displayName: email.components(separatedBy: "@").first?.capitalized, photoUrl: nil, emailVerified: true, canSign: true)
-        isSignedIn = true
+enum SignState: Equatable {
+    case idle
+    case signing
+    case success(SigningJob)
+    case failed(String)
+}
+
+final class SessionStore: ObservableObject {
+    @Published var user: RexUser?
+    @Published var isSignedIn = false
+    @Published var isRestoring = true
+
+    func restore() async {
+        defer { Task { @MainActor in self.isRestoring = false } }
+        guard KeychainStore.accessToken != nil else { return }
+        do {
+            let account = try await APIClient.shared.account()
+            await MainActor.run {
+                self.user = account.user
+                self.isSignedIn = account.user != nil
+            }
+        } catch {
+            KeychainStore.clear()
+            await MainActor.run {
+                self.user = nil
+                self.isSignedIn = false
+            }
+        }
     }
 
-    func signOut() {
+    @MainActor
+    func setSignedIn(_ user: RexUser) {
+        self.user = user
+        self.isSignedIn = true
+    }
+
+    @MainActor
+    func signOut() async {
+        KeychainStore.clear()
         user = nil
         isSignedIn = false
-        savedEmail = ""
     }
 }
 
 enum InstalledAppsStore {
     static let key = "rex_installed_app_versions"
-    static let notifiedKey = "rex_update_notified_at"
 
     static func markInstalled(appId: String, version: String) {
         var map = load()
@@ -78,49 +131,10 @@ enum InstalledAppsStore {
               let map = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
         return map
     }
-
-    static func shouldNotify(intervalHours: Int) -> Bool {
-        let hours = max(1, intervalHours)
-        let last = UserDefaults.standard.double(forKey: notifiedKey)
-        if last <= 0 { return true }
-        return Date().timeIntervalSince1970 - last >= Double(hours) * 3600
-    }
-
-    static func markNotified() {
-        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: notifiedKey)
-    }
 }
 
 enum API {
     static let base = URL(string: "https://sign.shafay.site")!
-
-    static func getApps() async throws -> [RexApp] {
-        let url = base.appendingPathComponent("api/apps")
-        let (data, _) = try await URLSession.shared.data(from: url)
-        let res = try JSONDecoder().decode(AppListResponse.self, from: data)
-        return res.apps
-    }
-
-    static func getPublicSettings() async throws -> PublicSettingsResponse {
-        let url = base.appendingPathComponent("api/public/settings")
-        let (data, _) = try await URLSession.shared.data(from: url)
-        return try JSONDecoder().decode(PublicSettingsResponse.self, from: data)
-    }
-
-    static func createUDIDSession() async throws -> UDIDSessionResponse {
-        var req = URLRequest(url: base.appendingPathComponent("api/udid/session"))
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = "{}".data(using: .utf8)
-        let (data, _) = try await URLSession.shared.data(for: req)
-        return try JSONDecoder().decode(UDIDSessionResponse.self, from: data)
-    }
-
-    static func getUDIDSession(token: String) async throws -> UDIDSessionResponse {
-        let url = base.appendingPathComponent("api/udid/session/\(token)")
-        let (data, _) = try await URLSession.shared.data(from: url)
-        return try JSONDecoder().decode(UDIDSessionResponse.self, from: data)
-    }
 
     static func udidProfileURL(token: String) -> URL {
         var comps = URLComponents(url: base.appendingPathComponent("api/udid/profile"), resolvingAgainstBaseURL: false)!
