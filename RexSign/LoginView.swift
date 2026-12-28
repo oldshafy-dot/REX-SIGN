@@ -1,67 +1,62 @@
-﻿import SwiftUI
+import SwiftUI
 
 struct LoginView: View {
     @EnvironmentObject var session: SessionStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var email = ""
-    @State private var password = ""
-    @State private var error: String? = nil
+    @StateObject private var auth = AuthService.shared
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Sign in to Rex Sign")
-                        .font(.system(size: 28, weight: .bold))
-                    Text("Use your Rex Sign account to manage certificates and signing on the website.")
+            VStack(spacing: 22) {
+                Spacer()
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 64))
+                    .symbolRenderingMode(.hierarchical)
+
+                VStack(spacing: 8) {
+                    Text("Rex Sign")
+                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                    Text("Sign in with the same Rex Sign account used on the backend.")
+                        .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
+                }
 
-                    VStack(spacing: 12) {
-                        TextField("Email", text: $email)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.emailAddress)
-                            .padding(14)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                        SecureField("Password", text: $password)
-                            .padding(14)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-
-                    if let error {
-                        Text(error).foregroundStyle(.red).font(.footnote)
-                    }
-
-                    Button {
-                        let e = email.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !e.isEmpty, !password.isEmpty else {
-                            error = "Enter your email and password."
-                            return
-                        }
-                        session.signInDemo(email: e)
-                        dismiss()
-                    } label: {
-                        Text("Sign In")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-
-                    Text("For full account/certificate management, use the website portal.")
+                if let error = auth.errorMessage {
+                    Text(error)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
                 }
-                .padding(20)
-            }
-            .navigationTitle("Sign In")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Close") { dismiss() }
+
+                Button {
+                    Task {
+                        if let user = await auth.signInWithGoogle() {
+                            await session.setSignedIn(user)
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName: "g.circle.fill")
+                        Text(auth.isBusy ? "Signing in…" : "Continue with Google")
+                            .fontWeight(.semibold)
+                    }
+                    .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(auth.isBusy)
+
+                Text("Your session is stored securely in the iOS Keychain. Rex Sign never stores your password.")
+                    .font(.caption)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal)
+
+                Spacer()
             }
+            .padding(24)
             .rexBackground()
+            .navigationBarHidden(true)
         }
     }
 }
