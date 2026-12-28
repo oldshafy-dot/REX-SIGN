@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-14
 
     steps:
       - name: Checkout
@@ -32,16 +32,20 @@ jobs:
         run: |
           set -e
           rm -rf build Payload RexSign-unsigned.ipa
-
-          xcodebuild             -project RexSign.xcodeproj             -scheme RexSign             -configuration Release             -destination 'generic/platform=iOS'             -archivePath "$PWD/build/RexSign.xcarchive"             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CODE_SIGN_IDENTITY=""             archive
-
+          xcodebuild \
+            -project RexSign.xcodeproj \
+            -scheme RexSign \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/RexSign.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            archive
           test -d build/RexSign.xcarchive/Products/Applications/RexSign.app
-
           mkdir -p Payload
           cp -R build/RexSign.xcarchive/Products/Applications/RexSign.app Payload/RexSign.app
-
           /usr/bin/ditto -c -k --sequesterRsrc --keepParent Payload RexSign-unsigned.ipa
-
           test -f RexSign-unsigned.ipa
           ls -lh RexSign-unsigned.ipa
 
