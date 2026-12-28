@@ -7,21 +7,19 @@ on:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 30
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Select Xcode
+      - name: Verify macOS runner
         run: |
-          if [ -d "/Applications/Xcode_16.2.app/Contents/Developer" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
-          else
-            sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
-          fi
+          set -e
+          sw_vers
           xcodebuild -version
+          echo "Runner is available."
 
       - name: Install XcodeGen
         run: |
@@ -49,11 +47,9 @@ jobs:
             archive
 
           test -d build/RexSign.xcarchive/Products/Applications/RexSign.app
-
           mkdir -p Payload
           cp -R build/RexSign.xcarchive/Products/Applications/RexSign.app Payload/RexSign.app
           /usr/bin/ditto -c -k --sequesterRsrc --keepParent Payload RexSign-unsigned.ipa
-
           test -f RexSign-unsigned.ipa
           ls -lh RexSign-unsigned.ipa
 
