@@ -127,7 +127,7 @@ struct AccountView: View {
             p12Name = url.lastPathComponent
             password = ""
             showPasswordSheet = true
-        } catch { error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription }
     }
 
     private func selectProvision(_ url: URL) async {
@@ -150,7 +150,7 @@ struct AccountView: View {
             self.provisionData = nil
             self.password = ""
             await load()
-        } catch { error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription }
     }
 
     private func load() async {
@@ -159,7 +159,7 @@ struct AccountView: View {
             account = try await APIClient.shared.account()
             certificates = try await APIClient.shared.certificates()
             error = nil
-        } catch { error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription }
         loading = false
     }
 
@@ -167,6 +167,6 @@ struct AccountView: View {
         do {
             try await APIClient.shared.deleteCertificate(id: certificate.id)
             certificates.removeAll { $0.id == certificate.id }
-        } catch { error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription }
     }
 }

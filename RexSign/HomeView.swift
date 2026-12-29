@@ -72,7 +72,7 @@ struct HomeView: View {
         error = nil
         do { apps = try await APIClient.shared.apps() }
         catch APIClientError.unauthorized { error = "Your session expired. Please sign in again." }
-        catch { error = error.localizedDescription }
+        catch { self.error = error.localizedDescription }
         loading = false
     }
 }
